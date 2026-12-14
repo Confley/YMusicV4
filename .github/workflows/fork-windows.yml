@@ -6,7 +6,7 @@ name: fork-windows
 # so a merge from upstream moves them here too.
 on:
   push:
-    branches: [master]
+    branches: [master, azul]
   workflow_dispatch:
 
 permissions:
