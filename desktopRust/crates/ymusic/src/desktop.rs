@@ -169,7 +169,7 @@ pub fn set_dock_icon(_log: &Logger) {}
 fn app_user_model_id() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     ID.get_or_init(|| match (cfg!(debug_assertions), crate::dev_instance::workspace()) {
-        (false, _) => "io.ymusic.windows".to_owned(),
+        (false, _) => "io.ymusic.windows.azul".to_owned(),
         (true, None) => "io.ymusic.windows.dev".to_owned(),
         (true, Some(workspace)) => format!("io.ymusic.windows.dev.{}", workspace.id),
     })

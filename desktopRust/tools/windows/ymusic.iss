@@ -1,21 +1,20 @@
 ; The Windows installer, compiled by tools/package-windows.sh (ISCC /D defines: AppVersion,
 ; AppSourceDir, IconFile, OutputDir, OutputBaseName, Arch; when signing, SignTool: the name of an
-; ISCC /S sign tool). It installs over the JVM app's Inno Setup install (YMusicV4
-; desktopApp/installer/windows/ymusic.iss), so the identity below is that script's: the same AppId,
-; folder, executable path and AppUserModelID.
+; ISCC /S sign tool). This fork installs as its own app, beside the upstream YMusic: its own
+; AppId, name, folder and AppUserModelID (crates/ymusic desktop.rs).
 ;
 ; Build input: AppSourceDir holds YMusic.exe, ffmpeg.exe and the libav / MinGW runtime DLLs.
 
-#define AppName "YMusic"
+#define AppName "YMusic Azul"
 #define AppExeName "YMusic.exe"
 #define AppPublisher "YMusic"
 #define AppURL "https://ymusic.io"
-#define MediaProgId "YMusic.Media"
+#define MediaProgId "YMusicAzul.Media"
 ; The taskbar and the media flyout find the app's name and icon through the shortcut carrying it,
 ; and a pin merges with the running window only when they match (crates/ymusic desktop.rs).
-#define AppUserModelId "io.ymusic.windows"
+#define AppUserModelId "io.ymusic.windows.azul"
 ; Never change: Inno finds the previous install by AppId, so a new one would install side by side.
-#define AppId "{{6F3C2B9E-4D1A-4E8B-9A57-2C1F0D8E7B34}"
+#define AppId "{{6D754C14-9A9E-45AC-BEB6-5A49FAD5EDEB}"
 
 [Setup]
 AppId={#AppId}
