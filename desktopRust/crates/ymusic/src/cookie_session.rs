@@ -28,8 +28,6 @@ pub const ENGINE_CACHE_DIR: &str = "engine-cache";
 pub const HTTP_CACHE_DIR: &str = "http-cache";
 /// What a sign-out from the unlock screen forgets with the jar (the JVM app's `sessionCacheDirs`).
 const SESSION_CACHE_DIRS: [&str; 2] = [HTTP_CACHE_DIR, ENGINE_CACHE_DIR];
-/// The macOS Keychain item is bound to this app's signature, so a password adds nothing there.
-const KEY_IN_KEYCHAIN: bool = cfg!(target_os = "macos") && !cfg!(debug_assertions);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CookieStoreError {
@@ -94,10 +92,8 @@ impl CookieSession {
         self.sealed.is_none()
     }
 
-    /// The "protect with a password" step is offered where the default key is one every app of
-    /// this user can recover.
     pub fn can_protect(&self) -> bool {
-        !KEY_IN_KEYCHAIN && self.sealed.as_ref().is_some_and(|sealed| !sealed.is_password_protected())
+        false
     }
 
     fn user(app_db: Arc<AppDb>, vault: CookieVault, document: Option<&[u8]>, data_dir: &Path) -> Self {
@@ -134,18 +130,28 @@ pub struct LockedJar {
 }
 
 impl LockedJar {
-    /// `None` when `password` does not open the jar. Slow (PBKDF2) and blocking.
+    /// `None` when `password` does not open the jar. Where the OS key store holds the key, the jar is
+    /// resealed under it. Slow (PBKDF2) and blocking.
     pub fn unlock(&self, password: &str) -> Result<Option<CookieSession>, CookieStoreError> {
         let stored = self.sealed.app_db.secret(COOKIE_JAR_SECRET)?.ok_or(CookieStoreError::Missing)?;
         if !self.sealed.vault.unlock(&stored, password)? {
             return Ok(None);
         }
         let document = self.sealed.vault.open(&stored)?;
-        let writer = self.sealed.clone();
+        let os_key_store = !cfg!(debug_assertions) && (cfg!(windows) || cfg!(target_os = "macos"));
+        let sealed = match self.user_key.filter(|_| os_key_store) {
+            Some(key) => {
+                let sealed = Arc::new(SealedJar::new(self.sealed.app_db.clone(), CookieVault::new(key)));
+                sealed.write(&document)?;
+                sealed
+            }
+            None => self.sealed.clone(),
+        };
+        let writer = sealed.clone();
         let jar = PersistentCookieJar::new(Some(&document), Box::new(move |bytes| Ok(writer.write(bytes)?)));
         Ok(Some(CookieSession {
             jar: Arc::new(jar),
-            sealed: Some(self.sealed.clone()),
+            sealed: Some(sealed),
             cache_root: self.data_dir.clone(),
         }))
     }
@@ -247,9 +253,9 @@ fn app_db_key(app_db: &AppDb) -> Result<[u8; 32], VaultError> {
 }
 
 /// The persistent jar sealed in app.db under the OS user's key. Without that key the launch runs
-/// as a guest: signing in is off and nothing is written that a later launch could read. A
-/// password-sealed jar never needs the OS key: every write after unlock is password-sealed.
-/// Blocking.
+/// as a guest: signing in is off and nothing is written that a later launch could read. Where the OS
+/// key store holds the key, unlocking with the password reseals the jar under it; elsewhere every
+/// write after unlock stays password-sealed. Blocking.
 pub fn open(app_db: Arc<AppDb>, data_dir: &Path, log: &Logger) -> Result<CookieOpen, CookieStoreError> {
     let log = log.fork("cookies");
     let _ = app_db.delete_secret(PLAIN_COOKIES_SECRET);
