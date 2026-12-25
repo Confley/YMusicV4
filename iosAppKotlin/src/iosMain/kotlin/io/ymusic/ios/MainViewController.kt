@@ -38,6 +38,7 @@ import io.ymusic.remoteconfig.HttpApiService
 import io.ymusic.remoteconfig.RemoteConfig
 import io.ymusic.remoteconfig.RunningBundles
 import io.ymusic.remoteconfig.StatUsage
+import io.ymusic.remoteplay.HttpRemoteDevicesApi
 import io.ymusic.settings.AppSettings
 import io.ymusic.settings.anonymousDeviceId
 import io.ymusic.settings.flow
@@ -120,18 +121,18 @@ private fun IosAppRoot() {
         g == null -> Center { CircularProgressIndicator() }
         else -> {
             LaunchedEffect(g) {
-                connectIosMediaSession(g.player, this, g.ymixFollowing, g.logger?.fork("now-playing"), g.imageLoader)
+                connectIosMediaSession(g.player, g.transport, this, g.ymixLocked, g.logger?.fork("now-playing"), g.imageLoader)
             }
             LaunchedEffect(g) {
                 combine(
                     g.settings.flow(AppSettings.enablePip),
                     g.pip.nowPlayingOpen,
                     g.pip.videoFullscreen,
-                    g.player.status,
-                    g.player.videoQuality,
+                    g.localPlayer.status,
+                    g.localPlayer.videoQuality,
                 ) { _, _, _, _, _ -> }
-                    .combine(g.player.config) { _, _ -> }
-                    .combine(g.ymixFollowing) { _, _ -> }
+                    .combine(g.localPlayer.config) { _, _ -> }
+                    .combine(g.ymixLocked) { _, _ -> }
                     .collect { iosNotifyPipPrepare() }
             }
             App(g, catalogue = if (DEBUG_BUILD) ({ CatalogueScreen() }) else null)
@@ -344,7 +345,13 @@ private suspend fun buildIosGraph(container: UIView): AppGraph {
         runningBundles = runningBundles,
         stats = stats,
         api = api,
-        ymixClients = { baseUrl -> YmixClients(HttpYmusicAccountApi(http.engine, baseUrl, "ios"), HttpYmixApi(http.engine, baseUrl, "ios")) },
+        ymixClients = { baseUrl ->
+            YmixClients(
+                HttpYmusicAccountApi(http.engine, baseUrl, "ios"),
+                HttpYmixApi(http.engine, baseUrl, "ios"),
+                HttpRemoteDevicesApi(http.engine, baseUrl, "ios"),
+            )
+        },
         devYmixUrl = DEV_YMIX_URL.ifEmpty { null },
         offersYmixShop = false,
         remoteConfig = remoteConfig.config,
@@ -355,12 +362,14 @@ private suspend fun buildIosGraph(container: UIView): AppGraph {
         exportSessionCookies = { cookies.exportSessionCookies() },
         scanQrCode = { iosScanQrCode() },
         confirmDeviceOwner = { title, subtitle -> iosConfirmDeviceOwner(title, subtitle) },
+        deviceName = { UIDevice.currentDevice.name },
         shareText = ::iosShareText,
     ) { modifier -> IosMseVideo(mseHole, msePlayer, modifier) }
     IosPipHost.hole = mseHole
     IosPipHost.pip = graph.pip
     IosPipHost.player = player
     IosPipHost.mse = msePlayer
-    IosPipHost.liveLocked = graph.ymixFollowing
+    IosPipHost.transport = graph.transport
+    IosPipHost.liveLocked = graph.ymixLocked
     return graph
 }
