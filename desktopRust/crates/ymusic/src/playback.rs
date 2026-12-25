@@ -98,6 +98,10 @@ const SMART_PREVIOUS_MS: i64 = 3_000;
 /// A YouTube load whose player answered but shows neither progress nor details by then has stalled
 /// (the JVM MsePlayer's LOAD_TIMEOUT_MS).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// Status stream ends in a row, each sooner than [`STATUS_HEALTHY`], before it is left down.
+const STATUS_ATTEMPTS: u32 = 5;
+const STATUS_RETRY: Duration = Duration::from_millis(500);
+const STATUS_HEALTHY: Duration = Duration::from_secs(60);
 const LOAD_STALLED: &str = "R90032";
 const WARM_UP_AFTER: Duration = Duration::from_secs(3);
 /// A growing queue loads its next page once the current item is within this many of its end (the
@@ -452,6 +456,30 @@ fn start_commands(session: &YoutubeSession, cx: &App) -> mpsc::UnboundedSender<P
         }
     });
     sender
+}
+
+/// Follows `listen/player/status` while the app reads it, subscribing again when it ends: without it
+/// the player reports no progress and no Ended, and the next load stalls.
+async fn follow_status(engine: Arc<DynamicEngine>, sender: mpsc::UnboundedSender<Value>, log: ym_common::log::Logger) {
+    let mut ends = 0;
+    while ends < STATUS_ATTEMPTS {
+        let started = Instant::now();
+        let values = sender.clone();
+        let result = engine
+            .listen_player("listen/player/status", move |value| {
+                let _ = values.unbounded_send(value);
+            })
+            .await;
+        if sender.is_closed() {
+            return;
+        }
+        match result {
+            Ok(()) => log.warn("player status stream ended", None),
+            Err(error) => log.warn("player status stream failed", Some(&error)),
+        }
+        ends = if started.elapsed() >= STATUS_HEALTHY { 1 } else { ends + 1 };
+        tokio::time::sleep(STATUS_RETRY).await;
+    }
 }
 
 pub struct Playback {
@@ -2698,14 +2726,8 @@ impl Playback {
     fn listen(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else { return };
         let (sender, mut receiver) = mpsc::unbounded::<Value>();
-        let engine = session.engine.clone();
-        let stream = on_core(cx, async move {
-            engine
-                .listen_player("listen/player/status", move |value| {
-                    let _ = sender.unbounded_send(value);
-                })
-                .await
-        });
+        let log = cx.global::<AppGraph>().log.fork("playback");
+        let stream = on_core(cx, follow_status(session.engine.clone(), sender, log));
         cx.background_executor().spawn(stream).detach();
         self._status = Some(cx.spawn(async move |this, cx| {
             while let Some(value) = receiver.next().await {
